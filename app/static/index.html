@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Transaction API — test UI</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; line-height: 1.4; color: #1a1a1a; }
+    body { max-width: 52rem; margin: 0 auto; padding: 1.5rem; }
+    h1 { font-size: 1.25rem; font-weight: 600; }
+    h2 { font-size: 1rem; margin-top: 2rem; border-bottom: 1px solid #ddd; padding-bottom: 0.35rem; }
+    label { display: block; font-size: 0.8rem; color: #444; margin-top: 0.75rem; }
+    input, button { font: inherit; padding: 0.4rem 0.5rem; margin-top: 0.2rem; }
+    input { width: 100%; max-width: 28rem; box-sizing: border-box; }
+    input[type="datetime-local"] { max-width: 22rem; }
+    button { margin-top: 1rem; cursor: pointer; background: #2563eb; color: #fff; border: none; border-radius: 4px; }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #475569; }
+    button.secondary:hover { background: #334155; }
+    pre { background: #f4f4f5; padding: 0.75rem; border-radius: 6px; overflow: auto; font-size: 0.85rem; }
+    .row { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; }
+    .row label { flex: 1; min-width: 8rem; }
+    .hint { font-size: 0.8rem; color: #666; margin-top: 0.5rem; }
+    code { font-size: 0.85em; background: #eee; padding: 0.1em 0.35em; border-radius: 3px; }
+    .ts-wrap { margin-top: 0.75rem; }
+    .ts-wrap .hint { margin-top: 0.35rem; max-width: 36rem; }
+  </style>
+</head>
+<body>
+  <h1>Transaction event service — manual test</h1>
+  <p class="hint">Dev-only helper. Same origin as the API (<code>/events</code>, <code>/users/…</code>).</p>
+
+  <h2>Send event</h2>
+  <form id="ev-form">
+    <label>Event id <input name="id" required placeholder="evt-1" /></label>
+    <label>User id <input name="user_id" required placeholder="u1" /></label>
+    <label>Amount <input name="amount" required placeholder="100.00" /></label>
+    <label>Currency <input name="currency" required placeholder="EUR" value="USD" /></label>
+    <div class="ts-wrap">
+      <label for="ev-ts-local">Event time</label>
+      <p class="hint">
+        Pick date &amp; time in <strong>your browser’s local timezone</strong>. On send, it is converted to ISO 8601 (UTC) for the API.
+      </p>
+      <div class="row">
+        <input type="datetime-local" id="ev-ts-local" required />
+        <button type="button" class="secondary" id="btn-ts-now" style="margin-top: 0;">Now</button>
+      </div>
+      <p class="hint" id="ts-iso-preview"></p>
+    </div>
+    <button type="submit">POST /events</button>
+  </form>
+  <pre id="ev-out">—</pre>
+
+  <h2>User summary</h2>
+  <form id="sum-form">
+    <label>User id <input name="user_id" required placeholder="u1" /></label>
+    <button type="submit" class="secondary">GET /users/{id}/summary</button>
+  </form>
+  <pre id="sum-out">—</pre>
+
+  <h2>User transactions</h2>
+  <form id="tx-form">
+    <label>User id <input name="user_id" required placeholder="u1" /></label>
+    <div class="row">
+      <label>from (optional) <input name="from" placeholder="2024-01-01T00:00:00Z" /></label>
+      <label>to (optional) <input name="to" placeholder="2025-12-31T23:59:59Z" /></label>
+    </div>
+    <div class="row">
+      <label>limit <input name="limit" type="number" min="1" max="200" value="20" /></label>
+      <label>offset <input name="offset" type="number" min="0" value="0" /></label>
+    </div>
+    <button type="submit" class="secondary">GET /users/{id}/transactions</button>
+  </form>
+  <pre id="tx-out">—</pre>
+
+  <script>
+    function toDatetimeLocalValue(d) {
+      const p = (n) => String(n).padStart(2, "0");
+      return (
+        d.getFullYear() +
+        "-" +
+        p(d.getMonth() + 1) +
+        "-" +
+        p(d.getDate()) +
+        "T" +
+        p(d.getHours()) +
+        ":" +
+        p(d.getMinutes())
+      );
+    }
+
+    function localPickerToISO(value) {
+      if (!value) return null;
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return null;
+      return d.toISOString();
+    }
+
+    function updateTsPreview() {
+      const v = document.getElementById("ev-ts-local").value;
+      const iso = localPickerToISO(v);
+      document.getElementById("ts-iso-preview").textContent = iso
+        ? "API will receive: " + iso
+        : "";
+    }
+
+    const tsLocal = document.getElementById("ev-ts-local");
+    document.getElementById("btn-ts-now").onclick = () => {
+      tsLocal.value = toDatetimeLocalValue(new Date());
+      updateTsPreview();
+    };
+    tsLocal.value = toDatetimeLocalValue(new Date());
+    tsLocal.addEventListener("input", updateTsPreview);
+    updateTsPreview();
+
+    const json = (r) => r.json().then(
+      (d) => JSON.stringify(d, null, 2),
+      () => r.text(),
+    );
+
+    document.getElementById("ev-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const body = Object.fromEntries(fd.entries());
+      const iso = localPickerToISO(document.getElementById("ev-ts-local").value);
+      if (!iso) {
+        document.getElementById("ev-out").textContent = "Pick a valid event time.";
+        return;
+      }
+      body.timestamp = iso;
+      const out = document.getElementById("ev-out");
+      out.textContent = "…";
+      try {
+        const r = await fetch("/events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        out.textContent = r.status + "\n" + (await json(r));
+      } catch (err) {
+        out.textContent = String(err);
+      }
+    };
+
+    document.getElementById("sum-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const uid = new FormData(e.target).get("user_id");
+      const out = document.getElementById("sum-out");
+      out.textContent = "…";
+      try {
+        const r = await fetch("/users/" + encodeURIComponent(uid) + "/summary");
+        out.textContent = r.status + "\n" + (await json(r));
+      } catch (err) {
+        out.textContent = String(err);
+      }
+    };
+
+    document.getElementById("tx-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const uid = fd.get("user_id");
+      const params = new URLSearchParams();
+      const from = fd.get("from")?.trim();
+      const to = fd.get("to")?.trim();
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
+      params.set("limit", fd.get("limit") || "20");
+      params.set("offset", fd.get("offset") || "0");
+      const out = document.getElementById("tx-out");
+      out.textContent = "…";
+      try {
+        const r = await fetch(
+          "/users/" + encodeURIComponent(uid) + "/transactions?" + params.toString(),
+        );
+        out.textContent = r.status + "\n" + (await json(r));
+      } catch (err) {
+        out.textContent = String(err);
+      }
+    };
+  </script>
+</body>
+</html>
